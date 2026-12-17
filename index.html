@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>1 秒圖片標靶射擊</title>
+<style>
+  body { margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; background: #1a1a2e; color: #fff; font-family: sans-serif; user-select: none; }
+  #hud { display: flex; justify-content: space-between; width: 800px; margin-bottom: 12px; font-size: 20px; font-weight: bold; background: #16213e; padding: 12px 24px; border-radius: 10px; box-sizing: border-box; }
+  .hl { color: #e94560; }
+  .bonus { color: #ffd700; }
+  #game { width: 800px; height: 500px; background: #1e2433; border: 3px solid #e94560; border-radius: 10px; position: relative; overflow: hidden; cursor: crosshair; }
+  .target {
+    position: absolute; transform: translate(-50%, -50%);
+    filter: drop-shadow(0 4px 8px rgba(0,0,0,0.6));
+    -webkit-user-drag: none;
+    border-radius: 4px;
+  }
+  #overlay { position: absolute; inset: 0; background: rgba(22,33,62,0.94); display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: default; z-index: 10; text-align: center; padding: 20px; }
+  .legend { display: flex; gap: 20px; margin: 15px 0 25px; background: rgba(255,255,255,0.1); padding: 10px 24px; border-radius: 8px; font-size: 16px; }
+  .stats-box { display: flex; flex-direction: column; gap: 10px; background: rgba(255,255,255,0.08); padding: 18px 36px; border-radius: 10px; margin: 15px 0 20px; text-align: left; font-size: 18px; min-width: 260px; }
+  button { padding: 12px 36px; font-size: 20px; font-weight: bold; color: #fff; background: #e94560; border: none; border-radius: 50px; cursor: pointer; }
+  button:hover { background: #ff2e63; }
+  .float { position: absolute; font-weight: bold; font-size: 19px; pointer-events: none; text-shadow: 0 2px 4px #000; animation: up 0.6s ease-out forwards; white-space: nowrap; }
+  @keyframes up { 0% { opacity: 1; transform: translate(-50%, -50%); } 100% { opacity: 0; transform: translate(-50%, -150%); } }
+</style>
+</head>
+<body>
+  <div id="hud">
+    <div>分數: <span id="score" class="hl">0</span></div>
+    <div>連擊: <span id="combo" class="hl">0</span> <span id="bonus" class="bonus">(+0分)</span></div>
+    <div>時間: <span id="time" class="hl">30</span> 秒</div>
+  </div>
+  <div id="game">
+    <div id="overlay">
+      <h1 id="title" style="color:#ff2e63;margin:0 0 10px;">1 秒圖片標靶射擊</h1>
+      <p id="desc" style="margin:0;line-height:1.6;">標靶限時 <b>1 秒</b>！射空 <b>-2 分</b>、重置連擊且標靶立即消失，連擊每滿 10 次額外 <b>+1 分</b>。</p>
+      <div id="legend-area" class="legend">
+        <span style="color:#ffd700;">● 頭部 (上段)：10分</span>
+        <span style="color:#ff2e63;">● 上半身 (中段)：5分</span>
+        <span style="color:#ffffff;">● 下半身 (下段)：2分</span>
+      </div>
+      <div id="stats-area" class="stats-box" style="display:none;"></div>
+      <button id="btn">開始遊戲</button>
+    </div>
+  </div>
+
+<script>
+  const IMG_SRC = '01.jpg';
+
+  const game = document.getElementById('game');
+  const scoreEl = document.getElementById('score');
+  const comboEl = document.getElementById('combo');
+  const bonusEl = document.getElementById('bonus');
+  const timeEl = document.getElementById('time');
+  const overlay = document.getElementById('overlay');
+  const statsArea = document.getElementById('stats-area');
+  const legendArea = document.getElementById('legend-area');
+  const btn = document.getElementById('btn');
+
+  let score = 0, combo = 0, timeLeft = 30, timer = null, tOut = null, playing = false;
+  let hits = { head: 0, upper: 0, lower: 0, miss: 0 };
+
+  const targetImg = new Image();
+  targetImg.src = IMG_SRC;
+  let imgReady = false;
+  targetImg.onload = () => { imgReady = true; };
+
+  function updateHUD() {
+    scoreEl.textContent = score;
+    comboEl.textContent = combo;
+    bonusEl.textContent = `(+${Math.floor(combo / 10)}分)`;
+  }
+
+  function triggerMiss(cx, cy) {
+    clearTimeout(tOut);
+    document.querySelectorAll('.target').forEach(t => t.remove());
+    score -= 2;
+    combo = 0;
+    hits.miss++;
+    updateHUD();
+    pop(cx, cy, '射空 -2', '#ff4d4d');
+    spawn();
+  }
+
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    score = 0; combo = 0; timeLeft = 30; playing = true;
+    hits = { head: 0, upper: 0, lower: 0, miss: 0 };
+    updateHUD(); timeEl.textContent = 30;
+    overlay.style.display = 'none';
+    clearTimeout(tOut); clearInterval(timer);
+    document.querySelectorAll('.target').forEach(t => t.remove());
+    spawn();
+
+    timer = setInterval(() => {
+      timeEl.textContent = --timeLeft;
+      if (timeLeft <= 0) {
+        playing = false; clearInterval(timer); clearTimeout(tOut);
+        document.querySelectorAll('.target').forEach(t => t.remove());
+        showResult();
+      }
+    }, 1000);
+  };
+
+  function showResult() {
+    document.getElementById('title').textContent = '時間到！射擊結算';
+    document.getElementById('desc').innerHTML = `最終總分：<span class="hl" style="font-size:32px;">${score}</span> 分`;
+    legendArea.style.display = 'none';
+    statsArea.style.display = 'flex';
+    statsArea.innerHTML = `
+      <div style="color:#ffd700;display:flex;justify-content:space-between;"><span>● 頭部 (10分)：</span><b>${hits.head} 次</b></div>
+      <div style="color:#ff2e63;display:flex;justify-content:space-between;"><span>● 上半身 (5分)：</span><b>${hits.upper} 次</b></div>
+      <div style="color:#ffffff;display:flex;justify-content:space-between;"><span>● 下半身 (2分)：</span><b>${hits.lower} 次</b></div>
+      <div style="color:#ff4d4d;display:flex;justify-content:space-between;border-top:1px solid rgba(255,255,255,0.15);padding-top:8px;">
+        <span>✕ 射空失誤 (-2分)：</span><b>${hits.miss} 次</b>
+      </div>
+    `;
+    btn.textContent = '再玩一次';
+    overlay.style.display = 'flex';
+  }
+
+  function spawn() {
+    if (!playing) return;
+    const t = document.createElement('img');
+    t.src = IMG_SRC;
+    t.className = 'target';
+
+    const h = Math.floor(Math.random() * 51) + 140;
+    const aspect = imgReady ? (targetImg.naturalWidth / targetImg.naturalHeight) : 0.6;
+    const w = Math.round(h * aspect);
+    t.style.height = h + 'px';
+    t.style.width = w + 'px';
+
+    const padX = w / 2 + 10, padY = h / 2 + 10;
+    const x = Math.floor(Math.random() * (800 - padX * 2)) + padX;
+    const y = Math.floor(Math.random() * (500 - padY * 2)) + padY;
+    t.style.left = x + 'px'; t.style.top = y + 'px';
+
+    tOut = setTimeout(() => {
+      if (!playing || !t.parentNode) return;
+      const r = game.getBoundingClientRect();
+      pop(r.left + x, r.top + y, 'MISS!', '#8d99ae');
+      combo = 0; updateHUD();
+      t.remove(); spawn();
+    }, 1000);
+
+    t.onmousedown = (e) => {
+      e.stopPropagation();
+      if (!playing) return;
+      clearTimeout(tOut);
+
+      // 依點擊在圖片垂直高度的比例劃分部位：頭部(0~23%)、上半身(23~58%)、下半身(58~100%)
+      const rect = t.getBoundingClientRect();
+      const ratioY = (e.clientY - rect.top) / rect.height;
+
+      let basePts = 0, col = '#fff', name = '';
+      if (ratioY <= 0.23) { basePts = 10; col = '#ffd700'; name = '頭部'; hits.head++; }
+      else if (ratioY <= 0.58) { basePts = 5; col = '#ff2e63'; name = '上半身'; hits.upper++; }
+      else { basePts = 2; col = '#ffffff'; name = '下半身'; hits.lower++; }
+
+      combo++;
+      const bonusPts = Math.floor(combo / 10);
+      const pts = basePts + bonusPts;
+      score += pts;
+      updateHUD();
+
+      const label = bonusPts > 0 ? `${name} +${pts} (連擊+${bonusPts})` : `${name} +${pts}`;
+      pop(e.clientX, e.clientY, label, col);
+      t.remove(); spawn();
+    };
+
+    game.appendChild(t);
+  }
+
+  game.onmousedown = (e) => {
+    if (!playing) return;
+    triggerMiss(e.clientX, e.clientY);
+  };
+
+  function pop(cx, cy, txt, col) {
+    const r = game.getBoundingClientRect();
+    const f = document.createElement('div');
+    f.className = 'float'; f.textContent = txt; f.style.color = col;
+    f.style.left = (cx - r.left) + 'px'; f.style.top = (cy - r.top) + 'px';
+    game.appendChild(f);
+    setTimeout(() => f.remove(), 600);
+  }
+</script>
+</body>
+</html>
